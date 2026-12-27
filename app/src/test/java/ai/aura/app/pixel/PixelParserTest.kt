@@ -41,3 +41,14 @@ class PixelParserTest {
         assertTrue(error is IllegalArgumentException)
     }
 }
+
+class PixelParserRoundTest {
+
+    @Test
+    fun reportsReceivedCountAndDoneFlag() {
+        val parsed = PixelParser.parse("""{"done": true, "operations": [[1,2,3,4,5],"x",[1,2]]}""")
+        assertEquals(3, parsed.received)
+        assertEquals(1, parsed.ops.size)
+        assertEquals(true, parsed.done)
+    }
+}

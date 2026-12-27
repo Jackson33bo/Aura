@@ -3,7 +3,18 @@ package ai.aura.app.pixel
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ParsedDrawing(val ops: List<PixelOp>, val clear: Boolean, val note: String)
+/**
+ * Resultado de interpretar una ronda.
+ * [received] es el número de elementos que devolvió el modelo; [ops] son los válidos.
+ * [done] indica que el modelo considera el dibujo terminado.
+ */
+data class ParsedDrawing(
+    val ops: List<PixelOp>,
+    val clear: Boolean,
+    val note: String,
+    val received: Int,
+    val done: Boolean,
+)
 
 /**
  * Convierte la respuesta de la IA en operaciones de píxel.
@@ -34,7 +45,9 @@ object PixelParser {
         return ParsedDrawing(
             ops = ops,
             clear = root.optBoolean("clear", false),
-            note = root.optString("note", "")
+            note = root.optString("note", ""),
+            received = array.length(),
+            done = root.optBoolean("done", false),
         )
     }
 }
