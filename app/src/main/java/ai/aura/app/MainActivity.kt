@@ -1,6 +1,7 @@
 package ai.aura.app
 
-import ai.aura.app.ai.OpenAIProvider
+import ai.aura.app.ai.Provider
+import ai.aura.app.ai.TextProviders
 import ai.aura.app.brain.AuraBrain
 import ai.aura.app.memory.AuraMemory
 import ai.aura.app.opencode.OpenCodeManager
@@ -240,58 +241,89 @@ class MainActivity : Activity() {
     }
 
     private fun showSettings(firstRun: Boolean) {
+        var selected = settings.provider
+        // Borradores por proveedor: cambiar de proveedor no pierde lo escrito hasta guardar.
+        val drafts = mutableMapOf<Provider, Pair<String, String>>()
+
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
         }
+        val providerButton = Button(this).apply { text = "Proveedor: ${selected.label}" }
         val keyField = EditText(this).apply {
-            hint = "OpenAI API Key (sk-…)"
-            setText(settings.apiKey)
+            hint = "API Key"
+            setText(settings.apiKey(selected))
             setTextColor(COLOR_TEXT)
             setHintTextColor(COLOR_MUTED)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         val modelField = EditText(this).apply {
-            hint = "Modelo (p. ej. gpt-4.1-mini)"
-            setText(settings.model)
+            hint = "Modelo"
+            setText(settings.model(selected))
             setTextColor(COLOR_TEXT)
             setHintTextColor(COLOR_MUTED)
         }
         val loadModels = Button(this).apply { text = "Cargar modelos disponibles" }
-        box.addView(TextView(this).apply {
-            text = "La clave se guarda solo en este dispositivo y se envía únicamente a api.openai.com."
+        val note = TextView(this).apply {
             textSize = 12f
             setTextColor(COLOR_MUTED)
-        })
+        }
+        fun refreshNote() {
+            note.text = if (selected == Provider.OPENAI) {
+                "OpenAI: la clave se envía solo a api.openai.com y se guarda en este dispositivo."
+            } else {
+                "Google AI Studio: la clave se envía solo a generativelanguage.googleapis.com y se guarda en este dispositivo."
+            }
+        }
+        refreshNote()
+        box.addView(providerButton)
+        box.addView(note)
         box.addView(keyField)
         box.addView(modelField)
         box.addView(loadModels)
+
+        providerButton.setOnClickListener {
+            drafts[selected] = keyField.text.toString() to modelField.text.toString()
+            selected = if (selected == Provider.OPENAI) Provider.GOOGLE else Provider.OPENAI
+            providerButton.text = "Proveedor: ${selected.label}"
+            val draft = drafts[selected]
+            keyField.setText(draft?.first ?: settings.apiKey(selected))
+            modelField.setText(draft?.second ?: settings.model(selected))
+            refreshNote()
+        }
 
         val dialog = AlertDialog.Builder(this)
             .setTitle(if (firstRun) "Configuración inicial" else "Ajustes")
             .setView(box)
             .setPositiveButton("Guardar") { _, _ ->
-                settings.apiKey = keyField.text.toString()
-                settings.model = modelField.text.toString().trim().ifBlank { DEFAULT_MODEL }
+                drafts[selected] = keyField.text.toString() to modelField.text.toString()
+                for ((provider, draft) in drafts) {
+                    settings.setApiKey(provider, draft.first)
+                    settings.setModel(provider, draft.second)
+                }
+                settings.provider = selected
                 settings.setupDone = true
-                status.text = "Ajustes guardados."
+                status.text = "Ajustes guardados (${selected.label})."
                 // Primera ejecución: instalar/comprobar OpenCode una vez, sin pedirlo dos veces.
                 if (firstRun) status.text = opencode.ensureInstalled()
             }
             .setNegativeButton("Cancelar", null)
             .create()
-        loadModels.setOnClickListener { fetchModels(keyField.text.toString().trim(), modelField) }
+        loadModels.setOnClickListener {
+            fetchModels(selected, keyField.text.toString().trim(), modelField)
+        }
         dialog.show()
     }
 
-    private fun fetchModels(key: String, field: EditText) {
+    private fun fetchModels(provider: Provider, key: String, field: EditText) {
         if (key.isBlank()) {
-            status.text = "Escribe la API Key primero."
+            status.text = "Escribe la API Key de ${provider.label} primero."
             return
         }
-        status.text = "Cargando modelos…"
+        status.text = "Cargando modelos de ${provider.label}…"
         worker.execute {
-            val result = runCatching { OpenAIProvider(key, settings.model).listModels() }
+            // No se lee el EditText aquí: solo se usa la clave ya copiada en el hilo principal.
+            val result = runCatching { TextProviders.create(provider, key, settings.model(provider)).listModels() }
             runOnUiThread {
                 val models = result.getOrNull()
                 if (models == null) {
@@ -310,8 +342,8 @@ class MainActivity : Activity() {
     }
 
     private fun hasKey(): Boolean {
-        if (settings.apiKey.isNotBlank()) return true
-        status.text = "Configura tu API Key de OpenAI en Ajustes."
+        if (settings.activeKey.isNotBlank()) return true
+        status.text = "Configura tu API Key de ${settings.provider.label} en Ajustes."
         showSettings(firstRun = false)
         return false
     }

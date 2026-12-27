@@ -12,9 +12,9 @@ class OpenAIException(message: String) : IOException(message)
  * Proveedor OpenAI: solo texto. Usa Chat Completions con salida JSON y listado de modelos.
  * No usa endpoints de imagen ni modelos visuales.
  */
-class OpenAIProvider(private val apiKey: String, private val model: String) {
+class OpenAIProvider(private val apiKey: String, private val model: String) : TextModelProvider {
 
-    fun complete(system: String, user: String): String {
+    override fun complete(system: String, user: String): String {
         require(apiKey.isNotBlank()) { "Configura tu API Key de OpenAI en Ajustes." }
         val body = JSONObject()
             .put("model", model)
@@ -36,7 +36,7 @@ class OpenAIProvider(private val apiKey: String, private val model: String) {
     }
 
     /** Modelos de texto de chat disponibles para esta clave. */
-    fun listModels(): List<String> {
+    override fun listModels(): List<String> {
         val data = JSONObject(request("GET", "/v1/models", null)).getJSONArray("data")
         val ids = ArrayList<String>()
         for (i in 0 until data.length()) {

@@ -9,7 +9,7 @@ Requisitos: Android 13 (API 33), ARM64, minSdk 30. APK instalable (debug).
 | Capa | Paquete | Responsabilidad |
 | --- | --- | --- |
 | Cerebro | `ai.aura.app.brain` | Arma la petición con memoria, valida la respuesta, pinta y registra lo aprendido. |
-| Proveedor OpenAI | `ai.aura.app.ai` | Chat Completions con salida JSON y listado de modelos. Solo texto. |
+| Proveedores | `ai.aura.app.ai` | Interfaz `TextModelProvider` con dos implementaciones de solo texto: OpenAI (Chat Completions) y Google AI Studio (Gemini `generateContent`). |
 | Motor de píxeles | `ai.aura.app.pixel` | Búfer ARGB 128×128, operaciones de píxel individual, deshacer. Kotlin puro. |
 | Memoria | `ai.aura.app.memory` | Dibujos (PNG), correcciones del usuario y experiencias (aciertos y errores). |
 | OpenCode | `ai.aura.app.opencode` | Comprueba e instala `opencode` en Termux una sola vez y recibe el resultado. |
@@ -17,7 +17,8 @@ Requisitos: Android 13 (API 33), ARM64, minSdk 30. APK instalable (debug).
 
 ## Funcionalidades
 
-- **OpenAI**: API Key y modelo configurables; "Cargar modelos disponibles" lista los modelos de texto de tu clave.
+- **Proveedores**: elige OpenAI o Google AI Studio en Ajustes. Cada uno guarda su propia API Key y modelo (por defecto `gpt-4.1-mini` y `gemini-2.5-flash`). "Cargar modelos disponibles" lista los modelos que admite tu clave.
+- **Google AI Studio**: la clave viaja en la cabecera `x-goog-api-key`, no en la URL. La respuesta se pide como JSON (`responseMimeType: application/json`).
 - **Dibujo**: envía una petición, Aura pinta el resultado. "Continuar" añade detalles; "Corregir" aplica una corrección sobre el último dibujo; "Deshacer" revierte el último cambio.
 - **Memoria**: guarda hasta 40 dibujos, 100 correcciones y 200 experiencias en almacenamiento privado. Las últimas se envían a la IA en cada petición.
 - **Historial**: restaura cualquier dibujo guardado en el lienzo.

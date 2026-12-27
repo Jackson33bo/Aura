@@ -1,7 +1,7 @@
 package ai.aura.app.brain
 
 import ai.aura.app.AuraSettings
-import ai.aura.app.ai.OpenAIProvider
+import ai.aura.app.ai.TextProviders
 import ai.aura.app.memory.AuraMemory
 import ai.aura.app.memory.DrawingEntry
 import ai.aura.app.pixel.PixelEngine
@@ -28,7 +28,7 @@ class AuraBrain(
     }
 
     fun draw(prompt: String, correction: String? = null): Outcome {
-        val provider = OpenAIProvider(settings.apiKey, settings.model)
+        val provider = TextProviders.create(settings.provider, settings.activeKey, settings.activeModel)
         val user = buildString {
             append("Petición: ").append(prompt.trim()).append('\n')
             if (!correction.isNullOrBlank()) {
