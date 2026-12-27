@@ -33,10 +33,18 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - name: Unit tests
+        run: gradle --no-daemon testDebugUnitTest
       - name: Build APK
         run: gradle --no-daemon assembleDebug
       - name: Verify APK
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -q "package: name='ai.aura.app'"
+          echo "$BADGING" | grep -q "sdkVersion:'30'"
+          echo "$BADGING" | grep -E "sdkVersion|versionName|native-code" || true
       - uses: actions/upload-artifact@v4
         with:
           name: Aura-Android13-ARM64-APK

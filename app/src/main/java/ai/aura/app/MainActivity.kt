@@ -1,42 +1,372 @@
 package ai.aura.app
+
+import ai.aura.app.ai.OpenAIProvider
+import ai.aura.app.brain.AuraBrain
+import ai.aura.app.memory.AuraMemory
+import ai.aura.app.opencode.OpenCodeManager
+import ai.aura.app.pixel.CANVAS_SIZE
+import ai.aura.app.pixel.PixelEngine
+import ai.aura.app.pixel.PixelRenderer
+import ai.aura.app.ui.PixelCanvasView
 import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.graphics.*
+import android.text.InputType
+import android.view.Gravity
 import android.view.View
-import android.widget.*
-import android.content.Context
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-class MainActivity:Activity() {
- private val worker=Executors.newSingleThreadExecutor()
- private val prefs by lazy{getSharedPreferences("aura",0)}
- private lateinit var engine:PixelEngine; private lateinit var memory:AuraMemory
- private lateinit var canvas:PixelCanvas; private lateinit var prompt:EditText; private lateinit var status:TextView
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);engine=PixelEngine();memory=AuraMemory(this);ui()}
- private fun ui(){
-  val root=LinearLayout(this).apply{orientation=1;setPadding(16,16,16,16);setBackgroundColor(0xFF10131D.toInt())}
-  root.addView(TextView(this).apply{text="AURA";textSize=26f;gravity=17;setTextColor(0xFF8DEBFF.toInt())})
-  status=TextView(this).apply{text="Lienzo 128 × 128 · dibujo píxel a píxel";gravity=17;setTextColor(-1)};root.addView(status)
-  canvas=PixelCanvas(this);canvas.setBitmap(engine.bitmap());root.addView(canvas,LinearLayout.LayoutParams(-1,0,1f))
-  prompt=EditText(this).apply{hint="¿Qué quieres dibujar?";setTextColor(-1)};root.addView(prompt)
-  root.addView(Button(this).apply{text="Dibujar con OpenAI";setOnClickListener{draw()}})
-  root.addView(Button(this).apply{text="Ajustes API / modelo";setOnClickListener{settings()}})
-  root.addView(Button(this).apply{text="Historial ("+memory.load().length()+")";setOnClickListener{history()}})
-  root.addView(Button(this).apply{text="Instalar / comprobar OpenCode";setOnClickListener{status.text=OpenCodeManager(this@MainActivity).setup()}})
-  setContentView(root)
- }
- private fun draw(){
-  val p=prompt.text.toString().trim();if(p.isEmpty()){status.text="Escribe qué dibujar.";return}
-  val key=prefs.getString("key","")?:"";val model=prefs.getString("model","gpt-4.1-mini")?:"gpt-4.1-mini";status.text="Generando instrucciones de píxeles…"
-  worker.execute{try{val ops=OpenAIProvider().draw(key,model,p,memory.summary());val n=engine.apply(ops);memory.save(p,ops);val b=engine.bitmap();runOnUiThread{canvas.setBitmap(b);status.text="Listo: "+n+" píxeles aplicados."}}catch(e:Exception){runOnUiThread{status.text="Error: "+(e.message?:"desconocido")}}}
- }
- private fun settings(){
-  val box=LinearLayout(this).apply{orientation=1;setPadding(20,8,20,8)}
-  val k=EditText(this).apply{hint="OpenAI API Key";inputType=129;setText(prefs.getString("key",""))}
-  val m=EditText(this).apply{hint="Modelo (gpt-4.1-mini)";setText(prefs.getString("model","gpt-4.1-mini"))}
-  box.addView(k);box.addView(m)
-  android.app.AlertDialog.Builder(this).setTitle("Ajustes").setView(box).setPositiveButton("Guardar"){_,_->prefs.edit().putString("key",k.text.toString().trim()).putString("model",m.text.toString().trim()).apply();status.text="Ajustes guardados."}.setNegativeButton("Cancelar",null).show()
- }
- private fun history(){val a=memory.load();val labels=(0 until a.length()).map{a.optJSONObject(it)?.optString("prompt")?:""};android.app.AlertDialog.Builder(this).setTitle("Dibujos guardados").setItems(labels.toTypedArray()){_,i->prompt.setText(labels[i])}.setNegativeButton("Cerrar",null).show()}
- override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
+
+private val COLOR_BG = 0xFF10131D.toInt()
+private val COLOR_ACCENT = 0xFF8DEBFF.toInt()
+private val COLOR_TEXT = 0xFFE6ECFF.toInt()
+private val COLOR_MUTED = 0xFF8A93AD.toInt()
+private val COLOR_BUBBLE_AURA = 0xFF1E2538.toInt()
+private val COLOR_BUBBLE_USER = 0xFF8DEBFF.toInt()
+private val COLOR_INK = 0xFF0B1020.toInt()
+
+class MainActivity : Activity() {
+
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    private val buttons = mutableListOf<Button>()
+    private var busy = false
+    private var lastPrompt: String? = null
+
+    private lateinit var settings: AuraSettings
+    private lateinit var memory: AuraMemory
+    private lateinit var engine: PixelEngine
+    private lateinit var brain: AuraBrain
+    private lateinit var opencode: OpenCodeManager
+    private lateinit var canvas: PixelCanvasView
+    private lateinit var chatBox: LinearLayout
+    private lateinit var chatScroll: ScrollView
+    private lateinit var input: EditText
+    private lateinit var sendButton: Button
+    private lateinit var status: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        settings = AuraSettings(this)
+        memory = AuraMemory(this)
+        engine = PixelEngine()
+        brain = AuraBrain(memory, engine, settings)
+        opencode = OpenCodeManager(this, settings)
+        buildUi()
+        canvas.show(engine.snapshot(), CANVAS_SIZE)
+        if (!settings.setupDone) showSettings(firstRun = true)
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(COLOR_BG)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        root.addView(TextView(this).apply {
+            text = "AURA"
+            textSize = 24f
+            setTextColor(COLOR_ACCENT)
+            gravity = Gravity.CENTER
+        })
+        status = TextView(this).apply {
+            text = "Lienzo 128 × 128 · dibujo píxel a píxel"
+            textSize = 12f
+            setTextColor(COLOR_MUTED)
+            gravity = Gravity.CENTER
+        }
+        root.addView(status)
+
+        canvas = PixelCanvasView(this)
+        root.addView(
+            canvas,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.2f).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+
+        chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        chatScroll = ScrollView(this).apply { addView(chatBox) }
+        root.addView(chatScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val inputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        input = EditText(this).apply {
+            hint = "¿Qué quieres dibujar?"
+            setTextColor(COLOR_TEXT)
+            setHintTextColor(COLOR_MUTED)
+            maxLines = 3
+        }
+        sendButton = Button(this).apply {
+            text = "Enviar"
+            setOnClickListener { send() }
+        }
+        inputRow.addView(input, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        inputRow.addView(sendButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        root.addView(inputRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        root.addView(
+            buttonRow(
+                "Deshacer" to { undo() },
+                "Corregir" to { correct() },
+                "Continuar" to { continueDrawing() },
+                "Zoom +" to { canvas.zoomBy(1.25f) },
+                "Zoom −" to { canvas.zoomBy(0.8f) },
+            )
+        )
+        root.addView(
+            buttonRow(
+                "Historial" to { showHistory() },
+                "OpenCode" to { openCodeDialog() },
+                "Ajustes" to { showSettings(firstRun = false) },
+            )
+        )
+        setContentView(root)
+    }
+
+    private fun buttonRow(vararg actions: Pair<String, () -> Unit>): LinearLayout {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((label, action) in actions) {
+            val button = Button(this).apply {
+                text = label
+                textSize = 11f
+                minWidth = 0
+                setOnClickListener { action() }
+            }
+            buttons += button
+            row.addView(button, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        return row
+    }
+
+    private fun send() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty() || !hasKey()) return
+        input.setText("")
+        lastPrompt = text
+        addBubble(text, mine = true)
+        runBackground("Dibujando…") { brain.draw(text).message }
+    }
+
+    private fun correct() {
+        val prompt = lastPrompt
+        if (prompt == null) {
+            status.text = "Primero dibuja algo."
+            return
+        }
+        if (!hasKey()) return
+        val field = EditText(this).apply {
+            hint = "Ej.: el sol debe estar arriba a la derecha"
+            setTextColor(COLOR_TEXT)
+            setHintTextColor(COLOR_MUTED)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Corregir el último dibujo")
+            .setView(field)
+            .setPositiveButton("Corregir") { _, _ ->
+                val correction = field.text.toString().trim()
+                if (correction.isEmpty()) return@setPositiveButton
+                addBubble(correction, mine = true)
+                runBackground("Corrigiendo…") {
+                    memory.addCorrection(correction)
+                    brain.draw(prompt, correction).message
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun continueDrawing() {
+        if (!hasKey()) return
+        val base = lastPrompt ?: "dibujo actual"
+        addBubble("Continuar: $base", mine = true)
+        runBackground("Continuando…") {
+            brain.draw("Continúa el dibujo actual (\"$base\") añadiendo detalles coherentes, sin borrarlo.").message
+        }
+    }
+
+    private fun undo() {
+        status.text = if (engine.undo()) "Último cambio deshecho." else "No hay cambios que deshacer."
+        canvas.show(engine.snapshot(), CANVAS_SIZE)
+    }
+
+    private fun showHistory() {
+        val entries = memory.drawings()
+        if (entries.isEmpty()) {
+            status.text = "Aún no hay dibujos guardados."
+            return
+        }
+        val labels: Array<CharSequence> = Array(entries.size) { i ->
+            "${entries[i].prompt.take(60)}  ·  ${entries[i].applied} px"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Historial (${entries.size})")
+            .setItems(labels) { _, which ->
+                val entry = entries[which]
+                val pixels = PixelRenderer.readPng(entry.png, CANVAS_SIZE)
+                if (pixels == null) {
+                    status.text = "No se pudo cargar ese dibujo."
+                    return@setItems
+                }
+                engine.replace(pixels)
+                lastPrompt = entry.prompt
+                canvas.show(engine.snapshot(), CANVAS_SIZE)
+                status.text = "Dibujo restaurado."
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun openCodeDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("OpenCode")
+            .setMessage(opencode.describeState())
+            .setPositiveButton("Comprobar / instalar") { _, _ -> status.text = opencode.ensureInstalled() }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun showSettings(firstRun: Boolean) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val keyField = EditText(this).apply {
+            hint = "OpenAI API Key (sk-…)"
+            setText(settings.apiKey)
+            setTextColor(COLOR_TEXT)
+            setHintTextColor(COLOR_MUTED)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val modelField = EditText(this).apply {
+            hint = "Modelo (p. ej. gpt-4.1-mini)"
+            setText(settings.model)
+            setTextColor(COLOR_TEXT)
+            setHintTextColor(COLOR_MUTED)
+        }
+        val loadModels = Button(this).apply { text = "Cargar modelos disponibles" }
+        box.addView(TextView(this).apply {
+            text = "La clave se guarda solo en este dispositivo y se envía únicamente a api.openai.com."
+            textSize = 12f
+            setTextColor(COLOR_MUTED)
+        })
+        box.addView(keyField)
+        box.addView(modelField)
+        box.addView(loadModels)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (firstRun) "Configuración inicial" else "Ajustes")
+            .setView(box)
+            .setPositiveButton("Guardar") { _, _ ->
+                settings.apiKey = keyField.text.toString()
+                settings.model = modelField.text.toString().trim().ifBlank { DEFAULT_MODEL }
+                settings.setupDone = true
+                status.text = "Ajustes guardados."
+                // Primera ejecución: instalar/comprobar OpenCode una vez, sin pedirlo dos veces.
+                if (firstRun) status.text = opencode.ensureInstalled()
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        loadModels.setOnClickListener { fetchModels(keyField.text.toString().trim(), modelField) }
+        dialog.show()
+    }
+
+    private fun fetchModels(key: String, field: EditText) {
+        if (key.isBlank()) {
+            status.text = "Escribe la API Key primero."
+            return
+        }
+        status.text = "Cargando modelos…"
+        worker.execute {
+            val result = runCatching { OpenAIProvider(key, settings.model).listModels() }
+            runOnUiThread {
+                val models = result.getOrNull()
+                if (models == null) {
+                    status.text = "No se pudieron cargar los modelos: ${result.exceptionOrNull()?.message}"
+                    return@runOnUiThread
+                }
+                status.text = "${models.size} modelos disponibles."
+                val labels: Array<CharSequence> = Array(models.size) { models[it] }
+                AlertDialog.Builder(this)
+                    .setTitle("Elige un modelo")
+                    .setItems(labels) { _, which -> field.setText(models[which]) }
+                    .setNegativeButton("Cerrar", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun hasKey(): Boolean {
+        if (settings.apiKey.isNotBlank()) return true
+        status.text = "Configura tu API Key de OpenAI en Ajustes."
+        showSettings(firstRun = false)
+        return false
+    }
+
+    /** Ejecuta trabajo de IA fuera del hilo principal; una operación a la vez. */
+    private fun runBackground(label: String, job: () -> String) {
+        if (busy) {
+            status.text = "Espera: hay una operación en curso."
+            return
+        }
+        busy = true
+        setBusy(true)
+        status.text = label
+        worker.execute {
+            val reply = try {
+                job()
+            } catch (e: Exception) {
+                "⚠ " + (e.message ?: e.javaClass.simpleName)
+            }
+            runOnUiThread {
+                busy = false
+                setBusy(false)
+                addBubble(reply, mine = false)
+                canvas.show(engine.snapshot(), CANVAS_SIZE)
+                status.text = if (reply.startsWith("⚠")) "Error" else "Listo"
+            }
+        }
+    }
+
+    private fun setBusy(on: Boolean) {
+        sendButton.isEnabled = !on
+        buttons.forEach { it.isEnabled = !on }
+    }
+
+    private fun addBubble(message: String, mine: Boolean) {
+        val bubble = TextView(this).apply {
+            text = message
+            textSize = 15f
+            setTextColor(if (mine) COLOR_INK else COLOR_TEXT)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (mine) COLOR_BUBBLE_USER else COLOR_BUBBLE_AURA)
+            }
+        }
+        val params = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = if (mine) Gravity.END else Gravity.START
+            topMargin = dp(6)
+        }
+        chatBox.addView(bubble, params)
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
-private class PixelCanvas(c:Context):View(c){private var bitmap:Bitmap?=null;private val p=Paint().apply{isFilterBitmap=false};fun setBitmap(b:Bitmap){bitmap=b;invalidate()};override fun onDraw(c:Canvas){super.onDraw(c);c.drawColor(0xFF202638.toInt());bitmap?.let{val s=minOf(width,height).toFloat();val x=(width-s)/2;val y=(height-s)/2;c.drawBitmap(it,null,RectF(x,y,x+s,y+s),p)}}}
