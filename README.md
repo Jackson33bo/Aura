@@ -11,3 +11,4 @@ Build: JDK 17, Android SDK 35, Gradle 8.9; run `gradle assembleDebug`.
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 API keys are stored in Aura's private app preferences and sent only to api.openai.com. Never embed a personal key in a distributed APK.
+CI note: GitHub-hosted Ubuntu runners provide the Android SDK; the workflow validates sdkmanager before building.
